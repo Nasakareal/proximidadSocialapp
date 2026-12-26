@@ -16,16 +16,16 @@ workflows:
           bash "$CM_BUILD_DIR/dotnet-install.sh" --version 10.0.401 --install-dir "$install_dir"
           "$install_dir/dotnet" workload install maui-ios --version 10.0.401
 
-      - name: Build and sign iOS simulator app locally
+      - name: Build iOS simulator app with SDK-managed signing
         script: |
           set -euo pipefail
           cd "$CM_BUILD_DIR"
           .dotnet/dotnet build ProximidadSocialApp.csproj \
             -f net10.0-ios -c Debug -r iossimulator-arm64 \
-            -p:TargetFrameworks=net10.0-ios -p:EnableCodeSigning=false
+            -p:TargetFrameworks=net10.0-ios -p:EnableCodeSigning=true \
+            -p:CodesignKey=- -p:CodesignRequireProvisioningProfile=false
           app_path="bin/Debug/net10.0-ios/iossimulator-arm64/ProximidadSocialApp.app"
           test -f "$app_path/Info.plist"
-          codesign --force --deep --sign - "$app_path"
           codesign --verify --deep --strict "$app_path"
           mkdir -p artifacts/ios-simulator
           ditto -c -k --keepParent "$app_path" artifacts/ios-simulator/ProximidadSocialApp.zip
