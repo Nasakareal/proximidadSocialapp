@@ -1,0 +1,89 @@
+workflows:
+  proximidad-social-ios:
+    name: Proximidad Social - iOS App Store
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+
+    integrations:
+      app_store_connect: codemagic-api
+
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: mx.gob.michoacan.proximidadsocial
+      vars:
+        DOTNET_PATH: $CM_BUILD_DIR/.dotnet
+        DOTNET: $CM_BUILD_DIR/.dotnet/dotnet
+        PROJECT: $CM_BUILD_DIR/ProximidadSocialApp.csproj
+        IOS_ARTIFACTS: $CM_BUILD_DIR/artifacts/ios
+        APP_VERSION: "1.1.0"
+      xcode: latest
+
+    cache:
+      cache_paths:
+        - $HOME/.nuget/packages
+        - $CM_BUILD_DIR/.dotnet
+
+    scripts:
+      - name: Install .NET 10 SDK
+        script: |
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          chmod +x /tmp/dotnet-install.sh
+          /tmp/dotnet-install.sh --channel 10.0 --install-dir "$DOTNET_PATH"
+          "$DOTNET" --info
+
+      - name: Install .NET MAUI iOS workload
+        script: |
+          "$DOTNET" nuget locals all --clear
+          "$DOTNET" workload install ios maui \
+            --source https://api.nuget.org/v3/index.json
+
+      - name: Restore dependencies
+        script: |
+          "$DOTNET" restore "$PROJECT"
+
+      - name: Validate iOS property list
+        script: |
+          plutil -lint "$CM_BUILD_DIR/Platforms/iOS/Info.plist"
+          plutil -lint "$CM_BUILD_DIR/Platforms/iOS/Resources/PrivacyInfo.xcprivacy"
+
+      - name: Build signed App Store IPA
+        script: |
+          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "mx.gob.michoacan.proximidadsocial" 2>/dev/null || true)
+          if [ -z "$LATEST_BUILD_NUMBER" ]; then
+            UPDATED_BUILD_NUMBER="$BUILD_NUMBER"
+          else
+            UPDATED_BUILD_NUMBER=$((LATEST_BUILD_NUMBER + 1))
+          fi
+
+          CERT_NAME=$(keychain list-certificates | jq -r '.[0].common_name')
+          PROFILE_NAME=$(find "$HOME/Library/MobileDevice/Provisioning Profiles" -name "*.mobileprovision" -exec sh -c 'security cms -D -i "$1" | /usr/libexec/PlistBuddy -c "Print :Name" /dev/stdin' _ {} \; | head -n 1)
+
+          if [ -z "$CERT_NAME" ] || [ "$CERT_NAME" = "null" ] || [ -z "$PROFILE_NAME" ]; then
+            echo "No matching Apple Distribution certificate or App Store profile was found."
+            exit 1
+          fi
+
+          mkdir -p "$IOS_ARTIFACTS"
+          "$DOTNET" publish "$PROJECT" \
+            -f net10.0-ios \
+            -c Release \
+            -p:RuntimeIdentifier=ios-arm64 \
+            -p:ArchiveOnBuild=true \
+            -p:BuildIpa=true \
+            -p:ApplicationDisplayVersion="$APP_VERSION" \
+            -p:ApplicationVersion="$UPDATED_BUILD_NUMBER" \
+            -p:CodesignKey="$CERT_NAME" \
+            -p:CodesignProvision="$PROFILE_NAME" \
+            -o "$IOS_ARTIFACTS"
+
+    artifacts:
+      - artifacts/ios/*.ipa
+      - artifacts/ios/**/*.dSYM
+      - artifacts/ios/**/*.xcarchive
+
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false

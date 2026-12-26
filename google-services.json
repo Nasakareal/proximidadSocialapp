@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "294931029152",
+    "project_id": "proximidad-social-michoacan",
+    "storage_bucket": "proximidad-social-michoacan.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:294931029152:android:33486b5b2585510f8f7dc5",
+        "android_client_info": {
+          "package_name": "mx.gob.michoacan.proximidadsocial"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA-gM0Xd8D8eqH4hie0m10saX_f47H1xew"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

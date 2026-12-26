@@ -1,0 +1,19 @@
+PROXIMIDAD SOCIAL APP - V5
+Base: ProximidadSocialApp_v4.zip. Incluye el cambio de nombre de ActivityState a InstitutionalActivityState para eliminar la ambigüedad CS0104 con MAUI.
+
+- Se consulta /api/v1/me al entrar a pantallas, abrir menús y ejecutar operaciones; además se consulta cada 30 segundos en la pantalla activa cuando no está ocupada. Si cambia el rol o el conjunto de permisos, se sustituye la pila de navegación por un nuevo inicio. Si falla la comprobación, se oculta el contenido de la pantalla institucional hasta verificar nuevamente.
+- Las decisiones de alcance y edición usan is_own, is_team, can_edit y can_delete de la API y permisos individuales. El servidor sigue siendo la autoridad. El cambio de turno sin cambio de permisos se aplica al volver a consultar la API; /me no devuelve el turno. No se asignan permisos por el nombre visible del rol. La eliminación de actividades se reserva a super_admin. beta_tester no es administrador.
+- Los menús y configuración ocultan opciones no autorizadas. Catálogos de consulta usan /catalogs, no /activities/map.
+- Agenda mensual con navegación, selección de día, indicadores de estados, conteo y botón flotante que usa la fecha seleccionada. Conserva los estados de la API.
+- Se conservan los módulos de V4; no se modificó el backend ni la base de datos. Las funciones aún de consulta en V4 siguen siendo de consulta.
+
+PRUEBAS PENDIENTES EN VISUAL STUDIO Y PRODUCCIÓN (usar registros/cuentas de prueba):
+1. dotnet clean -f net10.0-android; dotnet build -f net10.0-android.
+2. Iniciar con un operativo: confirmar que solo aparecen sus actividades; intentar consultar una ajena por API de prueba y confirmar rechazo.
+3. Iniciar con un comandante de turno: comprobar actividades propias y del mismo turno, y que no aparecen las de otro turno.
+4. Iniciar con administrativo: verificar Usuarios y Roles solo consulta y ausencia de eliminación.
+5. Revocar agenda.ver en un rol de prueba mientras la app está abierta: verificar menú al reabrir o en la próxima revisión periódica. Restaurar permiso al terminar.
+6. Confirmar agenda mensual, transición entre meses, días sin citas, fecha prellenada al pulsar +, edición y realización de citas autorizadas.
+7. Verificar cierre de sesión y pérdida/restauración de conexión. No probar borrados sobre registros reales.
+
+Validación realizada aquí: integridad de ZIP, XML/XAML y revisión de código estática. Sin SDK/workload MAUI disponible, no se ejecutó compilación ni pruebas autenticadas contra producción.

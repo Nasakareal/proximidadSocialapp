@@ -1,0 +1,11 @@
+PROXIMIDAD SOCIAL - V6 Firebase y captura sin conexión
+
+Usar con el backend Firebase_Offline y su migración aplicada. No modificar ApplicationId ni las versiones AndroidX que ya compilaron.
+
+- Sin temporizadores de permisos de 30 segundos. FCM Android + verificación de autorización en servidor, al reanudar y al realizar acciones.
+- Registro de dispositivo autenticado, avisos de agenda e historial.
+- Borradores locales por usuario y modo de prueba; alta nueva separada de edición. GPS sin Internet si el dispositivo obtiene señal satelital; domicilio manual.
+- UUID v4 persistente, envío diferido con comprobación de versión del backend, folio real confirmado, evidencias cifradas vinculadas a ese folio.
+- JobScheduler Android se programa solo si hay envíos pendientes; también sincroniza al recuperar Internet y al reabrir. Android puede diferir trabajos.
+- No se incluye la clave privada de Firebase Admin. Se conserva google-services.json de Android. No se añade SDK iOS/APNs todavía.
+- La compilación MAUI y las pruebas reales de red y GPS deben hacerse en tu equipo antes de liberar.

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ProximidadSocialApp.ViewModels"
+             x:Class="ProximidadSocialApp.MainPage" x:DataType="vm:LoginViewModel"
+             BackgroundColor="#F7F8FA" SafeAreaEdges="Container">
+    <ScrollView>
+        <VerticalStackLayout Spacing="0">
+            <Grid BackgroundColor="#101C30" Padding="24,26" ColumnDefinitions="76,*" ColumnSpacing="14">
+                <Image Source="proximidad_escudo.png" WidthRequest="72" HeightRequest="72" Aspect="AspectFit" />
+                <VerticalStackLayout Grid.Column="1" Spacing="5" VerticalOptions="Center">
+                    <Label Text="SECRETARÍA DE SEGURIDAD PÚBLICA" TextColor="#CBD5E1" FontSize="10" FontAttributes="Bold" />
+                    <Label Text="Proximidad Social" TextColor="White" FontSize="22" FontAttributes="Bold" />
+                    <Label Text="y Atención a la Violencia de Género Contra la Mujer" TextColor="#C3A7DF" FontSize="12" />
+                </VerticalStackLayout>
+            </Grid>
+            <VerticalStackLayout Padding="26,28" Spacing="17" MaximumWidthRequest="520" HorizontalOptions="Fill">
+                <Label Text="PLATAFORMA INSTITUCIONAL" TextColor="#79529B" FontSize="11" CharacterSpacing="2" FontAttributes="Bold" />
+                <Label Text="Iniciar sesión" TextColor="#152238" FontSize="32" FontAttributes="Bold" />
+                <Label Text="Introduzca sus credenciales institucionales para acceder al sistema." TextColor="#64748B" FontSize="14" />
+                <Label Text="Correo electrónico" TextColor="#152238" FontAttributes="Bold" FontSize="13" />
+                <Border BackgroundColor="White" Stroke="#CBD5E1" StrokeShape="RoundRectangle 9" Padding="10,2">
+                    <Entry Text="{Binding Email}" Keyboard="Email" Placeholder="usuario@correo.com" PlaceholderColor="#64748B" TextColor="#152238" BackgroundColor="Transparent" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" IsEnabled="{Binding CanLogin}" />
+                </Border>
+                <Label Text="Contraseña" TextColor="#152238" FontAttributes="Bold" FontSize="13" />
+                <Border BackgroundColor="White" Stroke="#CBD5E1" StrokeShape="RoundRectangle 9" Padding="10,2">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Entry x:Name="PasswordEntry" Text="{Binding Password}" IsPassword="True" Placeholder="Contraseña" PlaceholderColor="#64748B" TextColor="#152238" BackgroundColor="Transparent" IsEnabled="{Binding CanLogin}" />
+                        <Button x:Name="PasswordToggle" Grid.Column="1" Text="Mostrar" Clicked="TogglePassword" BackgroundColor="Transparent" TextColor="#79529B" FontSize="12" />
+                    </Grid>
+                </Border>
+                <Button Text="Acceder al sistema" Command="{Binding LoginCommand}" IsEnabled="{Binding CanLogin}" BackgroundColor="#152238" TextColor="White" FontAttributes="Bold" CornerRadius="9" HeightRequest="54" />
+                <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="#79529B" />
+                <Label Text="{Binding Status}" TextColor="#79529B" FontSize="13" HorizontalTextAlignment="Center" />
+                <Button Text="Recuperar sesión" Command="{Binding RestoreCommand}" IsEnabled="{Binding CanLogin}" BackgroundColor="Transparent" TextColor="#79529B" FontSize="13" />
+                <Border BackgroundColor="#F1EBF6" Stroke="#E0D3EB" StrokeShape="RoundRectangle 10" Padding="16">
+                    <VerticalStackLayout Spacing="7">
+                        <Label Text="Acceso restringido" TextColor="#79529B" FontAttributes="Bold" FontSize="13" />
+                        <Label Text="Uso exclusivamente institucional. Acceso reservado para personal autorizado." TextColor="#475569" FontSize="12" />
+                    </VerticalStackLayout>
+                </Border>
+                <Label Text="Guardia Civil · Michoacán" TextColor="#64748B" FontSize="11" HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>
