@@ -37,12 +37,20 @@ workflows:
           device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | endswith("iOS-26-5")) | .value[] | select(.name == "iPhone 17 Pro")][0].udid')
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$app"
-          launch=$(xcrun simctl launch "$device" "$bundle_id")
+          logs="$CM_BUILD_DIR/artifacts/ios-simulator/launch"
+          mkdir -p "$logs"
+          launch=$(xcrun simctl launch --stdout="$logs/stdout.log" --stderr="$logs/stderr.log" "$device" "$bundle_id")
           echo "$launch"
           pid="${launch##*: }"
           sleep 5
           if ! kill -0 "$pid" 2>/dev/null; then
-            xcrun simctl spawn "$device" log show --last 1m --predicate 'process == "ProximidadSocialApp"' || true
+            sleep 3
+            tail -n 120 "$logs/stdout.log" "$logs/stderr.log" || true
+            xcrun simctl spawn "$device" log show --last 2m --predicate 'eventMessage CONTAINS[c] "proximidadsocial" OR process == "ProximidadSocialApp"' > "$logs/simulator.log" 2>&1 || true
+            for report in "$HOME"/Library/Logs/DiagnosticReports/ProximidadSocialApp*.ips; do
+              if [ -f "$report" ]; then cp "$report" "$logs/"; fi
+            done
+            tail -n 80 "$logs/simulator.log"
             echo "Proximidad Social se cerró durante el arranque."
             exit 1
           fi
@@ -50,6 +58,7 @@ workflows:
     artifacts:
       - bin/Debug/net10.0-ios/iossimulator-arm64/*.app
       - artifacts/ios-simulator/*.zip
+      - artifacts/ios-simulator/launch/*
 
   proximidad-social-ios:
     name: Proximidad Social - iOS App Store
