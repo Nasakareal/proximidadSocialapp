@@ -1,4 +1,37 @@
 workflows:
+  ios-simulator-preview:
+    name: iOS Simulator App Preview
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+
+    environment:
+      xcode: "26.6"
+
+    scripts:
+      - name: Install .NET 10 and MAUI iOS
+        script: |
+          set -euo pipefail
+          install_dir="$CM_BUILD_DIR/.dotnet"
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$CM_BUILD_DIR/dotnet-install.sh"
+          bash "$CM_BUILD_DIR/dotnet-install.sh" --version 10.0.401 --install-dir "$install_dir"
+          "$install_dir/dotnet" workload install maui-ios --version 10.0.401
+
+      - name: Build unsigned iOS simulator app
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          .dotnet/dotnet build ProximidadSocialApp.csproj \
+            -f net10.0-ios -c Debug -r iossimulator-arm64 \
+            -p:TargetFrameworks=net10.0-ios -p:EnableCodeSigning=false
+          app_path="bin/Debug/net10.0-ios/iossimulator-arm64/ProximidadSocialApp.app"
+          test -f "$app_path/Info.plist"
+          mkdir -p artifacts/ios-simulator
+          ditto -c -k --keepParent "$app_path" artifacts/ios-simulator/ProximidadSocialApp.zip
+
+    artifacts:
+      - bin/Debug/net10.0-ios/iossimulator-arm64/*.app
+      - artifacts/ios-simulator/*.zip
+
   proximidad-social-ios:
     name: Proximidad Social - iOS App Store
     max_build_duration: 120
