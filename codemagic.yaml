@@ -62,13 +62,13 @@ workflows:
       - artifacts/ios-simulator/*.zip
       - artifacts/ios-simulator/launch/*
 
-  proximidad-social-ios:
-    name: Proximidad Social - iOS App Store
+  ios-testflight:
+    name: iOS TestFlight
     max_build_duration: 120
     instance_type: mac_mini_m2
 
     integrations:
-      app_store_connect: codemagic-api
+      app_store_connect: "Codemagic Seguridad Vial"
 
     environment:
       ios_signing:
@@ -79,7 +79,6 @@ workflows:
         DOTNET: $CM_BUILD_DIR/.dotnet/dotnet
         PROJECT: $CM_BUILD_DIR/ProximidadSocialApp.csproj
         IOS_ARTIFACTS: $CM_BUILD_DIR/artifacts/ios
-        APP_VERSION: "1.1.0"
         IOS_BUNDLE_ID: mx.gob.michoacan.proximidadsocial
       xcode: "26.6"
       groups:
@@ -97,10 +96,13 @@ workflows:
           : "${APP_STORE_APPLE_ID:?Define el Apple ID numérico en el grupo apple_release}"
           [[ "$APP_STORE_APPLE_ID" =~ ^[0-9]+$ ]]
           python3 "$CM_BUILD_DIR/scripts/check-ios-signing.py" "$IOS_BUNDLE_ID"
-          latest=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" --platform IOS)
+          latest=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" --platform IOS --all-versions)
           latest=${latest:-0}
-          [[ "$latest" =~ ^[0-9]+$ ]]
-          echo "UPDATED_BUILD_NUMBER=$((latest + 1))" >> "$CM_ENV"
+          if [[ ! "$latest" =~ ^[0-9]+$ ]]; then
+            echo "App Store Connect devolvió un número de compilación no entero." >&2
+            exit 1
+          fi
+          echo "UPDATED_BUILD_NUMBER=$((10#$latest + 1))" >> "$CM_ENV"
 
       - name: Install pinned .NET SDK and MAUI iOS workload
         script: |
@@ -122,6 +124,7 @@ workflows:
         script: |
           set -euo pipefail
           mkdir -p "$IOS_ARTIFACTS"
+          ipa="$IOS_ARTIFACTS/ProximidadSocialApp.ipa"
           "$DOTNET" publish "$PROJECT" \
             -f net10.0-ios \
             -c Release \
@@ -129,16 +132,17 @@ workflows:
             -p:RuntimeIdentifier=ios-arm64 \
             -p:ArchiveOnBuild=true \
             -p:BuildIpa=true \
-            -p:ApplicationDisplayVersion="$APP_VERSION" \
+            -p:EnableCodeSigning=true \
+            -p:CodesignRequireProvisioningProfile=true \
             -p:ApplicationVersion="$UPDATED_BUILD_NUMBER" \
             -p:CodesignKey="$IOS_CERT_SHA1" \
             -p:CodesignProvision="$IOS_PROFILE_UUID" \
-            -o "$IOS_ARTIFACTS"
+            -p:IpaPackagePath="$ipa"
+          test -s "$ipa"
           shopt -s nullglob
-          ipas=("$IOS_ARTIFACTS"/*.ipa)
-          test "${#ipas[@]}" -eq 1
           unpacked=$(mktemp -d)
-          unzip -q "${ipas[0]}" -d "$unpacked"
+          trap 'rm -rf "$unpacked"' EXIT
+          unzip -q "$ipa" -d "$unpacked"
           apps=("$unpacked"/Payload/*.app)
           test "${#apps[@]}" -eq 1
           codesign --verify --deep --strict "${apps[0]}"
@@ -147,9 +151,8 @@ workflows:
           test -f "${apps[0]}/PrivacyInfo.xcprivacy"
 
     artifacts:
-      - artifacts/ios/*.ipa
-      - artifacts/ios/**/*.dSYM
-      - artifacts/ios/**/*.xcarchive
+      - artifacts/ios/ProximidadSocialApp.ipa
+      - bin/Release/net10.0-ios/ios-arm64/*.dSYM
 
     publishing:
       app_store_connect:
