@@ -80,13 +80,13 @@ public sealed partial class ApiService
             throw;
         }
     }
-    public async Task<MobileProfile?> RestoreAsync()
+    public async Task<MobileProfile?> RestoreAsync(CancellationToken cancellationToken = default)
     {
         _token = await SecureStorage.Default.GetAsync(TokenKey);
         if (string.IsNullOrWhiteSpace(_token)) return null;
-        try { if (Offline) throw new HttpRequestException(); var profile = await ProfileAsync(); await PushEvents.RegisterIfNeededAsync(); return profile; }
+        try { if (Offline) throw new HttpRequestException(); var profile = await ProfileAsync(cancellationToken); await PushEvents.RegisterIfNeededAsync(); return profile; }
         catch (SessionExpiredException) { return null; }
-        catch (Exception e) when (NetworkFailure(e))
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested && NetworkFailure(e))
         {
             var raw = await SecureStorage.Default.GetAsync(CachedProfileKey);
             if (raw is null) throw;
@@ -96,11 +96,11 @@ public sealed partial class ApiService
             return cached.Profile;
         }
     }
-    public async Task<MobileProfile> ProfileAsync()
+    public async Task<MobileProfile> ProfileAsync(CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "me");
         var session = _token;
-        var profile = await SendAsync(request, MobileJson.Default.MobileProfile, true);
+        var profile = await SendAsync(request, MobileJson.Default.MobileProfile, true, cancellationToken);
         if (session != _token) throw new SessionExpiredException();
         SessionProfile = profile;
         try { await SecureStorage.Default.SetAsync(CachedProfileKey, JsonSerializer.Serialize(new CachedMobileProfile { Profile = profile, VerifiedAt = DateTimeOffset.UtcNow, SessionHash = SessionHash(session!) }, MobileJson.Default.CachedMobileProfile)); } catch { }
@@ -147,16 +147,16 @@ public sealed partial class ApiService
         if (string.IsNullOrEmpty(_token)) throw new SessionExpiredException();
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
     }
-    private async Task<T> SendAsync<T>(HttpRequestMessage request, JsonTypeInfo<T> type, bool authenticated) where T : class
+    private async Task<T> SendAsync<T>(HttpRequestMessage request, JsonTypeInfo<T> type, bool authenticated, CancellationToken cancellationToken = default) where T : class
     {
         var session = _token;
         Prepare(request, authenticated);
-        using var response = await Client.SendAsync(request);
+        using var response = await Client.SendAsync(request, cancellationToken);
         if (authenticated && session != _token) throw new SessionExpiredException();
         if ((int)response.StatusCode == 422)
             throw await ReadValidationAsync(response);
         EnsureSuccess(response, authenticated);
-        return await response.Content.ReadFromJsonAsync(type) ?? throw new InvalidOperationException("Respuesta del servidor inválida.");
+        return await response.Content.ReadFromJsonAsync(type, cancellationToken) ?? throw new InvalidOperationException("Respuesta del servidor inválida.");
     }
     private static async Task<ApiValidationException> ReadValidationAsync(HttpResponseMessage response)
     {
@@ -196,6 +196,8 @@ public sealed partial class ApiService
         }
         if (authenticated && response.StatusCode == HttpStatusCode.Forbidden) throw new ApiForbiddenException();
         if (authenticated && response.StatusCode == HttpStatusCode.NotFound) throw new ApiUnavailableException();
+        if ((int)response.StatusCode is 408 or 429 or >= 500)
+            throw new HttpRequestException("El servidor no está disponible temporalmente.", null, response.StatusCode);
         throw new InvalidOperationException((int)response.StatusCode switch
         {
             401 => "Correo o contraseña incorrectos.",

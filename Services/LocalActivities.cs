@@ -39,6 +39,11 @@ internal static class LocalActivities
         return raw is null ? [] : JsonSerializer.Deserialize(raw, MobileJson.Default.LocalActivityDraftList) ?? throw new InvalidOperationException("No se pudieron leer los borradores.");
     }
     private static Task WriteUnlocked(MobileProfile p, List<LocalActivityDraft> rows) => SecureStorage.Default.SetAsync(Key(p), JsonSerializer.Serialize(rows, MobileJson.Default.LocalActivityDraftList));
+    internal static bool HasCapture(LocalActivityDraft draft) =>
+        draft.SectorId != 0 || draft.TypeId != 0 || draft.Manual || draft.ManualDate ||
+        draft.Latitude is not null || draft.PhotoUuids.Count > 0 ||
+        draft.Text.Values.Any(value => !string.IsNullOrWhiteSpace(value));
+
     internal static async Task<List<LocalActivityDraft>> ListAsync(MobileProfile p)
     {
         await StorageGate.WaitAsync();
@@ -61,9 +66,10 @@ internal static class LocalActivities
         await StorageGate.WaitAsync();
         try { var rows = await ReadUnlocked(p); var row = rows.FirstOrDefault(x => x.Uuid == uuid); if (row is null || row.Pending is not null || (row.ConfirmedId is not null && row.PhotoUuids.Count > 0)) return; rows.Remove(row); await WriteUnlocked(p, rows); foreach(var photo in row.PhotoUuids) LocalEvidence.Delete(p, photo); } finally { StorageGate.Release(); }
     }
-    internal static async Task SyncAsync(MobileProfile p)
+    internal static async Task SyncAsync(MobileProfile p, CancellationToken cancellationToken = default)
     {
-        if (ApiService.Offline || !await SyncGate.WaitAsync(0)) return;
+        if (ApiService.Offline) return;
+        await SyncGate.WaitAsync(cancellationToken);
         try
         {
             var api = ApiService.Shared;
@@ -71,7 +77,7 @@ internal static class LocalActivities
             if (session is null || api.SessionProfile?.User.Id != p.User.Id || api.SessionProfile.DemoMode != p.DemoMode) return;
             var rows = await ListAsync(p);
             if (!rows.Any(x => x.Pending is not null || (x.ConfirmedId is not null && x.PhotoUuids.Count > 0))) return;
-            var current = await api.ProfileAsync();
+            var current = await api.ProfileAsync(cancellationToken);
             if (session != api.SessionToken || current.User.Id != p.User.Id || current.DemoMode != p.DemoMode || !Ui.Has(current, "actividades.crear") || !Ui.CanView(current)) return;
             if (current.MobileSyncVersion < 1)
             {
@@ -86,7 +92,7 @@ internal static class LocalActivities
                     var id = row.ConfirmedId;
                     if (id is null)
                     {
-                        var saved = await api.SendLocalActivityAsync(current, row.Pending!);
+                        var saved = await api.SendLocalActivityAsync(current, row.Pending!, cancellationToken);
                         if (saved.Id <= 0) throw new InvalidOperationException("No se confirmó el folio.");
                         id = saved.Id;
                         await UpdateQueuedAsync(p, row.Uuid, x => { x.ConfirmedId = saved.Id; x.Pending = null; x.Text.Clear(); x.Error = ""; });
@@ -97,7 +103,7 @@ internal static class LocalActivities
                         if (session != api.SessionToken || ApiService.Offline) return;
                         var bytes = await LocalEvidence.ReadAsync(p, photo);
                         if (session != api.SessionToken || api.SessionProfile?.User.Id != p.User.Id || api.SessionProfile.DemoMode != p.DemoMode) return;
-                        var uploaded = await api.UploadAsync(id.Value, bytes);
+                        var uploaded = await api.UploadAsync(id.Value, bytes, cancellationToken);
                         if (uploaded.Id <= 0) throw new InvalidOperationException("No se confirmó la fotografía.");
                         await UpdateQueuedAsync(p, row.Uuid, x => { x.PhotoUuids.Remove(photo); x.Error = ""; });
                         LocalEvidence.Delete(p, photo);
@@ -109,6 +115,7 @@ internal static class LocalActivities
                     await UpdateQueuedAsync(p, row.Uuid, x => { x.Error = error; if (x.ConfirmedId is null && e.Errors.Count > 0 && !e.Errors.ContainsKey("client_uuid")) x.Pending = null; });
                 }
                 catch (ApiForbiddenException) { await UpdateQueuedAsync(p, row.Uuid, x => x.Error = "Permiso de registro no autorizado. Se conserva el envío."); return; }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
                 catch (Exception e) when (ApiService.NetworkFailure(e)) { return; }
                 catch (SessionExpiredException) { return; }
                 catch (Exception e) { await UpdateQueuedAsync(p, row.Uuid, x => x.Error = ApiService.ErrorMessage(e)); return; }

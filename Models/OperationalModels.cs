@@ -40,6 +40,8 @@ public class ActivityInput
     [JsonPropertyName("street_number")] public string? StreetNumber { get; set; }
     [JsonPropertyName("neighborhood")] public string? Neighborhood { get; set; }
     [JsonPropertyName("liaison")] public string? Liaison { get; set; }
+    [JsonPropertyName("operational_cell")] public string? OperationalCell { get; set; }
+    [JsonPropertyName("official_unit")] public string? OfficialUnit { get; set; }
     [JsonPropertyName("description")] public string Description { get; set; } = "";
     [JsonPropertyName("attendees")] public long? Attendees { get; set; }
     [JsonPropertyName("children")] public long? Children { get; set; }

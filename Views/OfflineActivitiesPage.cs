@@ -21,10 +21,13 @@ public sealed class OfflineActivitiesPage : InstitutionalPage
     {
         if (!Ui.CanView(Profile) || !Ui.Has(Profile, "actividades.crear")) throw new ApiForbiddenException();
         if (sync && !ApiService.Offline) await LocalActivities.SyncAsync(Profile);
-        var drafts = await LocalActivities.ListAsync(Profile);
+        var drafts = (await LocalActivities.ListAsync(Profile))
+            .Where(d => d.Pending is not null || d.ConfirmedId is not null || LocalActivities.HasCapture(d))
+            .OrderByDescending(d => d.UpdatedAt)
+            .ToList();
         _rows.Children.Clear();
         if (drafts.Count == 0) _rows.Children.Add(Ui.Text("No tienes borradores ni envíos pendientes."));
-        foreach (var d in drafts.OrderByDescending(x => x.UpdatedAt))
+        foreach (var d in drafts)
         {
             var stack = Ui.Stack(Ui.Text(d.ConfirmedId is long id ? $"Confirmada · folio {id:D6}" : d.Pending is not null ? "Pendiente de sincronizar" : "Borrador", 15, true, Ui.Violet), Ui.Text(d.Text.GetValueOrDefault("description", "Actividad") is { Length: > 0 } text ? text : "Sin descripción"), Ui.Text(d.UpdatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"), 12, false, Ui.Muted));
             if (d.PhotoUuids.Count > 0) stack.Children.Add(Ui.Text($"{d.PhotoUuids.Count} fotografías pendientes", 12, true, Ui.Violet));
@@ -34,7 +37,7 @@ public sealed class OfflineActivitiesPage : InstitutionalPage
             if (d.Pending is null && (d.ConfirmedId is null || d.PhotoUuids.Count == 0)) stack.Children.Add(Ui.Button(d.ConfirmedId is null ? "Descartar borrador" : "Quitar de esta lista", async () => { if (await DisplayAlertAsync("Confirmar", "¿Quitar este registro local?", "Sí", "No")) { await LocalActivities.RemoveDraftAsync(Profile, d.Uuid); await Load(false); } }, false));
             _rows.Children.Add(Ui.Card(stack));
         }
-        SetCreateAction("Registrar actividad", () => Navigation.PushAsync(new ActivityFormPage(Profile)));
+        SetCreateAction("Registrar actividad", () => ActivityFormPage.OpenNewAsync(this, Profile));
         if (ApiService.Offline) Status("Sin Internet. Puedes continuar capturando.");
     });
 }

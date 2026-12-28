@@ -17,7 +17,8 @@ public sealed class ActivityFormPage : InstitutionalPage
     private readonly List<Field> _fieldOrder = new();
     private ActivityRow? _old;
     private readonly LocalActivityDraft? _draft;
-    private bool _draftFrozen;
+    private bool _draftFrozen, _hasDraftContent;
+    private LocalActivityDraft? _nextSnapshot;
     private Task _draftWrites = Task.CompletedTask;
     private string _lastField = "";
     private readonly List<string> _localPhotos = [];
@@ -28,7 +29,7 @@ public sealed class ActivityFormPage : InstitutionalPage
     private readonly Picker _sector = new(), _type = new();
     private readonly Entry _municipality = new() { Placeholder = "Escribe para buscar un municipio" };
     private readonly VerticalStackLayout _matches = new() { Spacing = 0, IsVisible = false };
-    private readonly Entry _street = new(), _number = new() { Placeholder = "Número o S/N" }, _neighborhood = new(), _liaison = new();
+    private readonly Entry _street = new(), _number = new() { Placeholder = "Número o S/N" }, _neighborhood = new(), _liaison = new(), _operationalCell = new(), _officialUnit = new();
     private readonly Entry _attendees = new() { Keyboard = Keyboard.Numeric, Placeholder = "Cantidad de asistentes" }, _children = new() { Keyboard = Keyboard.Numeric, Placeholder = "Opcional" }, _students = new() { Keyboard = Keyboard.Numeric, Placeholder = "Opcional" };
     private readonly Entry _latitude = new(), _longitude = new(), _locationReason = new(), _locationReasonForGps = new(), _date = new() { Placeholder = "AAAA-MM-DDTHH:mm" }, _dateReason = new();
     private readonly Editor _description = new(), _notes = new(), _agreements = new(), _contact = new();
@@ -102,6 +103,8 @@ public sealed class ActivityFormPage : InstitutionalPage
         _dateFields.IsVisible = false;
         _form.Children.Add(_dateFields);
         AddField(_form, "liaison", "Enlace o responsable", _liaison);
+        AddField(_form, "operational_cell", "Célula / adscripción", _operationalCell);
+        AddField(_form, "official_unit", "Unidad oficial y placas", _officialUnit);
         AddField(_form, "description", "Descripción", _description, true);
 
         Heading("03 · Asistencia y seguimiento", "Deja en blanco las cantidades opcionales si no se registraron.");
@@ -117,7 +120,7 @@ public sealed class ActivityFormPage : InstitutionalPage
             _form.Children.Add(_photoRows);
             _form.Children.Add(Ui.Button("Agregar fotografía", async () => await AddLocalPhoto(), false));
         }
-        _form.Children.Add(Ui.Button("Guardar actividad", async () => await Save()));
+        _form.Children.Add(Ui.Button(_draft is null ? "Guardar actividad" : "Enviar actividad", async () => await Save()));
 
         _manual.Toggled += (_, e) =>
         {
@@ -158,10 +161,26 @@ public sealed class ActivityFormPage : InstitutionalPage
         }
     }
 
+    internal static async Task OpenNewAsync(Page page, MobileProfile profile)
+    {
+        var draft = (await LocalActivities.ListAsync(profile))
+            .Where(row => row.Pending is null && row.ConfirmedId is null && LocalActivities.HasCapture(row))
+            .MaxBy(row => row.UpdatedAt);
+        if (draft is not null)
+        {
+            const string create = "Crear nueva";
+            const string resume = "Continuar borrador";
+            var choice = await page.DisplayActionSheetAsync("Registrar actividad", "Cancelar", null, create, resume);
+            if (choice == create) draft = null;
+            else if (choice != resume) return;
+        }
+        await page.Navigation.PushAsync(new ActivityFormPage(profile, draft: draft));
+    }
+
     private Dictionary<string, InputView> DraftInputs() => new()
     {
         ["municipality"] = _municipality, ["street"] = _street, ["street_number"] = _number, ["neighborhood"] = _neighborhood,
-        ["liaison"] = _liaison, ["attendees"] = _attendees, ["children"] = _children, ["students"] = _students,
+        ["liaison"] = _liaison, ["operational_cell"] = _operationalCell, ["official_unit"] = _officialUnit, ["attendees"] = _attendees, ["children"] = _children, ["students"] = _students,
         ["latitude"] = _latitude, ["longitude"] = _longitude, ["manual_location_reason"] = _locationReason,
         ["gps_location_reason"] = _locationReasonForGps, ["activity_at"] = _date, ["date_override_reason"] = _dateReason,
         ["description"] = _description, ["attendance_notes"] = _notes, ["agreements"] = _agreements, ["contact"] = _contact
@@ -183,14 +202,20 @@ public sealed class ActivityFormPage : InstitutionalPage
     {
         if (_draft is null || !_loaded || _draftFrozen) return;
         var snapshot = Snapshot();
-        _draftWrites = WriteDraftAsync(_draftWrites, snapshot);
+        if (!_hasDraftContent && !LocalActivities.HasCapture(snapshot)) return;
+        _hasDraftContent = true;
+        _nextSnapshot = snapshot;
+        if (_draftWrites.IsCompleted) _draftWrites = WriteDraftsAsync();
     }
 
-    private async Task WriteDraftAsync(Task previous, LocalActivityDraft snapshot)
+    private async Task WriteDraftsAsync()
     {
-        try { await previous; } catch { }
-        try { await LocalActivities.PutAsync(Profile, snapshot); }
-        catch (Exception e) { Status("No se pudo guardar el borrador local: " + ApiService.ErrorMessage(e)); }
+        while (_nextSnapshot is { } snapshot)
+        {
+            _nextSnapshot = null;
+            try { await LocalActivities.PutAsync(Profile, snapshot); }
+            catch (Exception e) { Status("No se pudo guardar el borrador local: " + ApiService.ErrorMessage(e)); }
+        }
     }
 
     private void RestoreDraft(List<CatalogOption> sectors, List<CatalogOption> types)
@@ -203,7 +228,8 @@ public sealed class ActivityFormPage : InstitutionalPage
         _manualDate.IsToggled = _draft.ManualDate && _config?.ManualDate == true;
         _source = _draft.Source == "manual" && !_manual.IsToggled ? "" : _draft.Source;
         _lat = _draft.Latitude; _lon = _draft.Longitude; _accuracy = _draft.Accuracy;
-        if (_source == "gps" && _lat is not null && _lon is not null) _gps.Text = $"Ubicación recuperada · precisión {_accuracy:F0} m";
+        if (_source == "gps" && _lat is not null && _lon is not null) _gps.Text = FormattableString.Invariant($"GPS {_lat:F6}, {_lon:F6} · precisión {_accuracy:F0} m");
+        _hasDraftContent = LocalActivities.HasCapture(_draft);
         _lastField = _draft.LastField;
         _localPhotos.Clear(); _localPhotos.AddRange(_draft.PhotoUuids);
         RenderLocalPhotos();
@@ -426,7 +452,7 @@ public sealed class ActivityFormPage : InstitutionalPage
             _type.SelectedItem = types.FirstOrDefault(x => x.Id == a.TypeId);
             SelectMunicipality(a.Municipality);
             _street.Text = a.Street; _number.Text = a.StreetNumber; _neighborhood.Text = a.Neighborhood;
-            _liaison.Text = a.Liaison; _description.Text = a.Description;
+            _liaison.Text = a.Liaison; _operationalCell.Text = a.OperationalCell; _officialUnit.Text = a.OfficialUnit; _description.Text = a.Description;
             _attendees.Text = a.Attendees?.ToString(CultureInfo.InvariantCulture);
             _children.Text = a.Children?.ToString(CultureInfo.InvariantCulture);
             _students.Text = a.Students?.ToString(CultureInfo.InvariantCulture);
@@ -461,14 +487,15 @@ public sealed class ActivityFormPage : InstitutionalPage
         _gpsButton.Text = "Obteniendo ubicación…";
         try
         {
-            var location = await Geolocation.Default.GetLocationAsync(new GeolocationRequest(GeolocationAccuracy.Best, TimeSpan.FromSeconds(ApiService.Offline ? 90 : 30)));
-            if (location is null || location.Accuracy is not double precision || !double.IsFinite(precision) || precision < 0)
+            var location = await Geolocation.Default.GetLocationAsync(new GeolocationRequest(GeolocationAccuracy.Best, TimeSpan.FromSeconds(90)));
+            if (location is null || !double.IsFinite(location.Latitude) || Math.Abs(location.Latitude) > 90
+                || !double.IsFinite(location.Longitude) || Math.Abs(location.Longitude) > 180 || location.Accuracy is not double precision || !double.IsFinite(precision) || precision < 0)
             { SetError("location_source", "No se obtuvo una ubicación válida. Intenta nuevamente."); await ShowErrorsAsync(); return; }
             _manual.IsToggled = false;
             _source = "gps"; _lat = location.Latitude; _lon = location.Longitude; _accuracy = precision;
             _latitude.Text = location.Latitude.ToString(CultureInfo.InvariantCulture);
             _longitude.Text = location.Longitude.ToString(CultureInfo.InvariantCulture);
-            _gps.Text = $"Ubicación obtenida · precisión {precision:F0} m";
+            _gps.Text = FormattableString.Invariant($"GPS {location.Latitude:F6}, {location.Longitude:F6} · precisión {precision:F0} m");
             _gps.TextColor = Color.FromArgb("#167D63");
             ClearLocationErrors(); UpdateGpsReason();
             QueueDraft();
@@ -539,6 +566,8 @@ public sealed class ActivityFormPage : InstitutionalPage
         if (T(_number).Length == 0) SetError("street_number", "Captura el número exterior o pulsa Sin número (S/N).");
         ValidateText("neighborhood", _neighborhood, 180, true);
         ValidateText("liaison", _liaison, 255);
+        ValidateText("operational_cell", _operationalCell, 180);
+        ValidateText("official_unit", _officialUnit, 180);
         ValidateText("description", _description, 10000, true);
         ValidateText("attendance_notes", _notes, 10000);
         ValidateText("agreements", _agreements, 10000);
@@ -572,7 +601,7 @@ public sealed class ActivityFormPage : InstitutionalPage
         var form = new ActivityInput
         {
             SectorId = sector!.Id, TypeId = type!.Id, Municipality = municipality!, Status = "realizada",
-            Street = T(_street), StreetNumber = T(_number), Neighborhood = T(_neighborhood), Liaison = T(_liaison), Description = T(_description),
+            Street = T(_street), StreetNumber = T(_number), Neighborhood = T(_neighborhood), Liaison = T(_liaison), OperationalCell = T(_operationalCell), OfficialUnit = T(_officialUnit), Description = T(_description),
             Attendees = attendees, Children = children, Students = students, AttendanceNotes = T(_notes), Agreements = T(_agreements), Contact = T(_contact),
             Latitude = source == "" ? null : lat, Longitude = source == "" ? null : lon, LocationSource = source,
             LocationAccuracy = source == "gps" ? accuracy : null, LocationReason = reason,
@@ -593,6 +622,7 @@ public sealed class ActivityFormPage : InstitutionalPage
                 PendingSyncScheduler.Schedule();
             }
             catch { _draftFrozen = false; _form.IsEnabled = true; throw; }
+            Status(ApiService.Offline ? "Guardada en pendientes. Se enviará al recuperar conexión." : "Guardada en el dispositivo. Sincronizando…");
             try { await LocalActivities.SyncAsync(Profile); } catch { }
             var rows = await LocalActivities.ListAsync(Profile);
             var saved = rows.FirstOrDefault(x => x.Uuid == _draft.Uuid);

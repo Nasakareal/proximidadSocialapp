@@ -80,7 +80,10 @@ workflows:
         PROJECT: $CM_BUILD_DIR/ProximidadSocialApp.csproj
         IOS_ARTIFACTS: $CM_BUILD_DIR/artifacts/ios
         APP_VERSION: "1.1.0"
-      xcode: latest
+        IOS_BUNDLE_ID: mx.gob.michoacan.proximidadsocial
+      xcode: "26.6"
+      groups:
+        - apple_release
 
     cache:
       cache_paths:
@@ -88,57 +91,60 @@ workflows:
         - $CM_BUILD_DIR/.dotnet
 
     scripts:
-      - name: Install .NET 10 SDK
+      - name: Verify Apple signing and App Store Connect
         script: |
-          curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-          chmod +x /tmp/dotnet-install.sh
-          /tmp/dotnet-install.sh --channel 10.0 --install-dir "$DOTNET_PATH"
+          set -euo pipefail
+          : "${APP_STORE_APPLE_ID:?Define el Apple ID numérico en el grupo apple_release}"
+          [[ "$APP_STORE_APPLE_ID" =~ ^[0-9]+$ ]]
+          python3 "$CM_BUILD_DIR/scripts/check-ios-signing.py" "$IOS_BUNDLE_ID"
+          latest=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" --platform IOS)
+          latest=${latest:-0}
+          [[ "$latest" =~ ^[0-9]+$ ]]
+          echo "UPDATED_BUILD_NUMBER=$((latest + 1))" >> "$CM_ENV"
+
+      - name: Install pinned .NET SDK and MAUI iOS workload
+        script: |
+          set -euo pipefail
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$CM_BUILD_DIR/dotnet-install.sh"
+          bash "$CM_BUILD_DIR/dotnet-install.sh" --version 10.0.401 --install-dir "$DOTNET_PATH"
+          "$DOTNET" workload install maui-ios --version 10.0.401
           "$DOTNET" --info
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Install .NET MAUI iOS workload
+      - name: Validate iOS property lists
         script: |
-          "$DOTNET" nuget locals all --clear
-          "$DOTNET" workload install ios maui \
-            --source https://api.nuget.org/v3/index.json
-
-      - name: Restore dependencies
-        script: |
-          "$DOTNET" restore "$PROJECT"
-
-      - name: Validate iOS property list
-        script: |
+          set -euo pipefail
           plutil -lint "$CM_BUILD_DIR/Platforms/iOS/Info.plist"
           plutil -lint "$CM_BUILD_DIR/Platforms/iOS/Resources/PrivacyInfo.xcprivacy"
 
       - name: Build signed App Store IPA
         script: |
-          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "mx.gob.michoacan.proximidadsocial" 2>/dev/null || true)
-          if [ -z "$LATEST_BUILD_NUMBER" ]; then
-            UPDATED_BUILD_NUMBER="$BUILD_NUMBER"
-          else
-            UPDATED_BUILD_NUMBER=$((LATEST_BUILD_NUMBER + 1))
-          fi
-
-          CERT_NAME=$(keychain list-certificates | jq -r '.[0].common_name')
-          PROFILE_NAME=$(find "$HOME/Library/MobileDevice/Provisioning Profiles" -name "*.mobileprovision" -exec sh -c 'security cms -D -i "$1" | /usr/libexec/PlistBuddy -c "Print :Name" /dev/stdin' _ {} \; | head -n 1)
-
-          if [ -z "$CERT_NAME" ] || [ "$CERT_NAME" = "null" ] || [ -z "$PROFILE_NAME" ]; then
-            echo "No matching Apple Distribution certificate or App Store profile was found."
-            exit 1
-          fi
-
+          set -euo pipefail
           mkdir -p "$IOS_ARTIFACTS"
           "$DOTNET" publish "$PROJECT" \
             -f net10.0-ios \
             -c Release \
+            -p:TargetFrameworks=net10.0-ios \
             -p:RuntimeIdentifier=ios-arm64 \
             -p:ArchiveOnBuild=true \
             -p:BuildIpa=true \
             -p:ApplicationDisplayVersion="$APP_VERSION" \
             -p:ApplicationVersion="$UPDATED_BUILD_NUMBER" \
-            -p:CodesignKey="$CERT_NAME" \
-            -p:CodesignProvision="$PROFILE_NAME" \
+            -p:CodesignKey="$IOS_CERT_SHA1" \
+            -p:CodesignProvision="$IOS_PROFILE_UUID" \
             -o "$IOS_ARTIFACTS"
+          shopt -s nullglob
+          ipas=("$IOS_ARTIFACTS"/*.ipa)
+          test "${#ipas[@]}" -eq 1
+          unpacked=$(mktemp -d)
+          unzip -q "${ipas[0]}" -d "$unpacked"
+          apps=("$unpacked"/Payload/*.app)
+          test "${#apps[@]}" -eq 1
+          codesign --verify --deep --strict "${apps[0]}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${apps[0]}/Info.plist")" = "$IOS_BUNDLE_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${apps[0]}/Info.plist")" = "$UPDATED_BUILD_NUMBER"
+          test -f "${apps[0]}/PrivacyInfo.xcprivacy"
 
     artifacts:
       - artifacts/ios/*.ipa
